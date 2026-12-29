@@ -3762,7 +3762,7 @@ state.padAudio[destKey] = 'Slice ' + sliceIndex + ' ' + originalName;
     state.phase = phase;
     bankBlinkStopped = false;
     if (mode === 'tempo') { state.bpmInput = String(state.bpmSession); state.isConfirmingBpm = false; }
-    if (mode === 'adjust') { state.bpmInput = ''; state.isConfirmingBpm = false; }
+    if (mode === 'adjust') { state.bpmInput = ''; state.isConfirmingBpm = false; state.adjFactor = 0; state.bpmFresh = false; }
     if (mode === 'tempo' || mode === 'adjust') state.tapTimes = [];
     if (mode === 'volume') { volumesBackup = { ...state.padVolumes }; autoBackup = JSON.parse(JSON.stringify(state.padAuto || {})); state.volChoice = 0; autoDraft = null; }
     if (mode === 'pan') { pansBackup = { ...state.padPans }; pnBackup = JSON.parse(JSON.stringify(state.panAuto || {})); state.panChoice = 0; pnDraft = null; }
@@ -7488,7 +7488,7 @@ state.padAudio[destKey] = 'Slice ' + sliceIndex + ' ' + originalName;
   };
 
   // ===== CONFIRMAR EN LA MISMA PANTALLA DE DESTINO =====
-  const DEST1_MODES = ['move', 'swap', 'copy', 'consolidate', 'capture', 'effects', 'slice', 'microCut'];
+  const DEST1_MODES = ['move', 'swap', 'copy', 'consolidate', 'capture', 'effects', 'slice', 'microCut', 'adjust'];
   function destPending(){
     if (isLineMode() && state.phase === 'origin' && !!state.origin && !confirming && ['slice', 'sliceLive', 'microCut'].includes(state.mode)) return true;
     return isLineMode() && state.phase === 'dest' && !!state.dest && !confirming &&
@@ -8583,6 +8583,34 @@ on = want;
     };
     window.addEventListener('touchend', end, { passive: false, capture: true });
     window.addEventListener('touchcancel', end, { passive: false, capture: true });
+  })();
+  // ===== TECLAS P (PLAY) Y ESPACIO (STOP) EN LAS PANTALLAS CON ▶ ■ EN LA LCD =====
+  (function initKeyPlayStop() {
+    let heldP = null;
+    const typing = (e) => { const t = e.target; return !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)); };
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || state.help || state.isEditingTitle || typing(e)) return;
+      const play = document.getElementById('lcdPlayBtn');
+      if (!play || !play.classList.contains('on')) return;
+      if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (e.repeat || heldP || !state.origin) return;
+        heldP = state.origin; play.classList.add('down'); handlePadTrigger(heldP);
+      } else if (e.key === ' ') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const sb = document.getElementById('lcdStopBtn');
+        if (sb) { sb.classList.add('down'); setTimeout(() => sb.classList.remove('down'), 150); }
+        stopAllLoopingPads();
+        try { fxStopPreview(); } catch (x) {}
+      }
+    }, true);
+    window.addEventListener('keyup', (e) => {
+      if ((e.key === 'p' || e.key === 'P') && heldP) {
+        const k = heldP; heldP = null;
+        const play = document.getElementById('lcdPlayBtn'); if (play) play.classList.remove('down');
+        releasePad(k);
+      }
+    }, true);
   })();
   // ===== BOTON VOLVER (ESC) Y ESC EN EFECTOS =====
   (function initBackBtn() {
@@ -10483,7 +10511,7 @@ on = want;
     selectBank(BANKS[next]);
   }
 
-  function isSelectionMode(){ return isSelectionModeOld() || state.mode === 'effects'; }
+  function isSelectionMode(){ return isSelectionModeOld() || state.mode === 'effects' || (state.mode === 'adjust' && state.phase === 'dest'); }
   function isSelectionModeOld(){
     return state.mode === 'move' || state.mode === 'swap' || state.mode === 'copy' || state.mode === 'consolidate' || state.mode === 'capture' || state.mode === 'load' || state.mode === 'slice' || state.mode === 'sliceLive' || state.mode === 'microCut';
   }
@@ -10597,7 +10625,7 @@ on = want;
           if (isOriginOnlyMode() && state.phase === 'origin'){
             if (state.mode === 'volume') setPhase('volChoose');
             else if (state.mode === 'pan') setPhase('panChoose');
-            else if (state.mode === 'adjust') { state.bpmInput = String(state.bpmSession); setPhase('input'); }
+            else if (state.mode === 'adjust') { state.bpmInput = String(state.bpmSession); state.bpmFresh = true; setPhase('input'); }
             else if (state.mode === 'export') { state.exportFocus = 'bits'; state.exportEditing = false; setPhase('setup'); }
             else setPhase('confirm');
           }
@@ -10711,6 +10739,10 @@ on = want;
     }
 
     if (state.mode === 'adjust' && state.phase === 'input') {
+      const ob = parseInt(state.bpmInput, 10), sb = parseInt(state.bpmSession, 10);
+      if (!(ob >= 30 && ob <= 300 && sb >= 30 && sb <= 300) || !state.origin || !padBuffers[state.origin]) return;
+      state.adjFactor = sb / ob; state.dest = ''; setPhase('dest');
+      return;
       const originalBpm = parseInt(state.bpmInput, 10);
       const sessionBpm = parseInt(state.bpmSession, 10);
       if (originalBpm >= 30 && originalBpm <= 300 && sessionBpm >= 30 && sessionBpm <= 300) {
@@ -10776,6 +10808,20 @@ on = want;
       confirming = true;
       const confirmBox = document.getElementById('confirmBox');
       confirmBox.classList.remove('blinking'); confirmBox.classList.add('stopped');
+      setTimeout(() => { confirming = false; cancel(); }, 500);
+      return;
+    }
+    if (state.mode === 'adjust' && state.phase === 'confirm') {
+      if (!isValidDestKey(state.dest) || !state.adjFactor || !state.origin) { cancel(); return; }
+      const rate0 = getPadPlaybackRate(state.origin);
+      copyPadContent(state.origin, state.dest);
+      padPlaybackRates[state.dest] = rate0 * state.adjFactor;
+      state.padBpms[state.dest] = parseInt(state.bpmSession, 10);
+      stopVoice(state.dest);
+      state.adjFactor = 0;
+      confirming = true;
+      const confirmBoxA = document.getElementById('confirmBox');
+      confirmBoxA.classList.remove('blinking'); confirmBoxA.classList.add('stopped');
       setTimeout(() => { confirming = false; cancel(); }, 500);
       return;
     }
@@ -12396,6 +12442,18 @@ on = want;
     titleNativeWas = on;
   }
   // TEMPO > SESIÓN en teléfono: el número tiene cursor parpadeante y al tocarlo se abre el teclado numérico del equipo
+  (function bpmAdjustKeys(){
+    window.addEventListener('keydown', (e) => {
+      if (state.mode !== 'adjust' || state.phase !== 'input' || state.isConfirmingBpm || confirming) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target && e.target.id === 'bpmIn') return;
+      if (!/^[0-9]$/.test(e.key) && e.key !== 'Backspace') return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.key === 'Backspace') { state.bpmInput = state.bpmFresh ? '' : state.bpmInput.slice(0, -1); state.bpmFresh = false; render(); return; }
+      if (state.bpmFresh) { state.bpmInput = ''; state.bpmFresh = false; }
+      if (state.bpmInput.length < 3) { state.bpmInput += e.key; render(); }
+    }, true);
+  })();
   function bpmNativeSync() {
     const ph = !!(window.__movil && window.__movil.activo);
     let inp = document.getElementById('bpmIn');
@@ -12405,7 +12463,7 @@ on = want;
       inp.setAttribute('pattern', '[0-9]*'); inp.setAttribute('enterkeyhint', 'done'); inp.setAttribute('autocomplete', 'off');
       inp.style.cssText = 'position:absolute; left:10px; top:10px; width:2px; height:22px; opacity:0; border:0; padding:0; margin:0; font-size:16px; z-index:1; pointer-events:none;';
       inp.addEventListener('input', () => {
-        if (state.mode !== 'tempo' || state.isConfirmingBpm) return;
+        if (!(state.mode === 'tempo' || (state.mode === 'adjust' && state.phase === 'input')) || state.isConfirmingBpm) return;
         const v = inp.value.replace(/\D/g, '').slice(0, 3);
         inp.value = v; state.bpmInput = v; render();
       });
@@ -12415,7 +12473,7 @@ on = want;
       });
       di.appendChild(inp);
       document.addEventListener('click', (e) => {
-        if (!(window.__movil && window.__movil.activo) || state.mode !== 'tempo' || state.isConfirmingBpm) return;
+        if (!(((window.__movil && window.__movil.activo) && state.mode === 'tempo') || (window.__tactil && window.__tactil() && state.mode === 'adjust' && state.phase === 'input')) || state.isConfirmingBpm) return;
         const lv = document.getElementById('largeValue'); if (!lv) return;
         const r = lv.getBoundingClientRect();
         if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
@@ -12423,7 +12481,7 @@ on = want;
         }
       }, true);
     }
-    const on = ph && state.mode === 'tempo' && !state.isConfirmingBpm;
+    const on = ((ph && state.mode === 'tempo') || (!!(window.__tactil && window.__tactil()) && state.mode === 'adjust' && state.phase === 'input')) && !state.isConfirmingBpm;
     if (on) { if (inp.value !== state.bpmInput) inp.value = state.bpmInput; }
     else if (document.activeElement === inp) inp.blur();
   }
@@ -12580,11 +12638,11 @@ on = want;
       largeValue.innerHTML = '<span class="error-blink">ARCHIVO INCORRECTO</span>';
     } else if (state.mode === 'master') { largeTextPanel.classList.add('visible'); } else largeTextPanel.classList.remove('visible');
     if ((state.mode === 'tempo' || (state.mode === 'adjust' && state.phase === 'input')) && !state.isConfirmingBpm) {
-      largeValue.innerHTML = (state.mode === 'tempo' && window.__movil && window.__movil.activo) ? state.bpmInput + '<span class="cursor blinking"></span>' : state.bpmInput + '<span style="display:inline-flex; flex-direction:column; font-size:22px; line-height:1.1; margin-left:14px;"><span data-bpm-dir="1" style="cursor:pointer; user-select:none;">&#9650;</span><span data-bpm-dir="-1" style="cursor:pointer; user-select:none;">&#9660;</span></span>';
+      largeValue.innerHTML = ((state.mode === 'tempo' && window.__movil && window.__movil.activo) || state.mode === 'adjust') ? state.bpmInput + '<span class="cursor blinking"></span>' : state.bpmInput + '<span style="display:inline-flex; flex-direction:column; font-size:22px; line-height:1.1; margin-left:14px;"><span data-bpm-dir="1" style="cursor:pointer; user-select:none;">&#9650;</span><span data-bpm-dir="-1" style="cursor:pointer; user-select:none;">&#9660;</span></span>';
     }
 
     if (tapTempoBox) {
-      if (state.mode === 'tempo' || state.mode === 'adjust') tapTempoBox.classList.add('visible');
+      if (state.mode === 'tempo' || (state.mode === 'adjust' && state.phase === 'input')) tapTempoBox.classList.add('visible');
       else { tapTempoBox.classList.remove('visible'); tapTempoBox.classList.remove('flash'); }
     }
 
@@ -13949,6 +14007,8 @@ if (btnRec) btnRec.addEventListener('click', enterPatternMode);
         }, 50);
         return true;
       }
+      if (k === 'p' || k === 'P') { if (!e.repeat) playSel(); return true; }
+      if (k === ' ') { stopPreview(); stopAllLoopingPads(); return true; }
       if (k === '+' || k === '=') { zoomEd(1); return true; }
       if (k === '-' || k === '_') { zoomEd(-1); return true; }
       return false;
