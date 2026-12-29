@@ -5900,7 +5900,7 @@ state.padAudio[destKey] = 'Slice ' + sliceIndex + ' ' + originalName;
   }
   function drumHas(key, f){ const a = drum.cur.tracks[key]; return !!a && a.indexOf(f) > -1; }
   function drumPadClear(){
-    Object.values(padElementsByKey).forEach(el => { if (el.classList.contains('drum-step')) el.classList.remove('drum-step'); });
+    Object.values(padElementsByKey).forEach(el => { if (el.classList.contains('drum-step')) el.classList.remove('drum-step'); el.classList.remove('drum-play'); el.classList.remove('drum-sel'); });
     bankPanelButtons.forEach(b => { if (b.classList.contains('drum-bank')) b.classList.remove('drum-bank'); });
   }
   function drumSync(){
