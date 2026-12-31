@@ -7313,6 +7313,43 @@ state.padAudio[destKey] = 'Slice ' + sliceIndex + ' ' + originalName;
       tm = setTimeout(() => { flash = null; if (state.mode === 'drum') render(); }, 300);
     });
   })();
+  (function initDrumPmHold(){
+    const panel = document.getElementById('drumPanel');
+    if (!panel) return;
+    let t0 = null, iv = null, held = false, tClr = null;
+    function stop(){ clearTimeout(t0); clearInterval(iv); t0 = null; iv = null; }
+    function step(dir, big){
+      const F = DRUM_FLD[drum.btn], c = drum.cur;
+      if (!F || drum.btn !== 'bpm' || !c) return;
+      c[F.k] = autoClamp(Math.round(c[F.k] + dir * (big ? 5 : 1)), F.min, F.max);
+      render();
+      const el = panel.querySelector('[data-dr="' + (dir > 0 ? 'z+' : 'z-') + '"]'); if (el) el.classList.add('dr-zp');
+    }
+    panel.addEventListener('pointerdown', (e) => {
+      if (state.mode !== 'drum' || state.phase !== 'edit' || !drum.cur || drum.pick || drum.snd || drum.btn !== 'bpm') return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const t = e.target.closest ? e.target.closest('[data-dr="z+"],[data-dr="z-"]') : null;
+      if (!t || t.style.opacity) return;
+      const dir = t.dataset.dr === 'z+' ? 1 : -1;
+      stop(); held = false; clearTimeout(tClr);
+      t0 = setTimeout(() => {
+        held = true; const tIni = Date.now();
+        step(dir, false);
+        iv = setInterval(() => {
+          if (state.mode !== 'drum' || state.phase !== 'edit' || !drum.cur) { stop(); return; }
+          step(dir, Date.now() - tIni > 1500);
+        }, 80);
+      }, 450);
+    }, true);
+    const up = () => { stop(); if (held) { clearTimeout(tClr); tClr = setTimeout(() => { held = false; }, 120); } };
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    panel.addEventListener('click', (e) => {
+      if (!held) return;
+      const t = e.target.closest ? e.target.closest('[data-dr="z+"],[data-dr="z-"]') : null;
+      if (t) { e.stopImmediatePropagation(); e.preventDefault(); }
+    }, true);
+  })();
   (function initDrumPm(){
     const panel = document.getElementById('drumPanel');
     if (!panel) return;
@@ -14023,6 +14060,7 @@ if (btnRec) btnRec.addEventListener('click', enterPatternMode);
       else if (state.phase === 'micEdit') stopPreview();
     });
     $('micPlayB').addEventListener('click', e => { e.stopPropagation(); playSel(); });
+    (function () { const bsm = document.getElementById('btnStop'); if (bsm) bsm.addEventListener('click', () => { if (state.phase === 'micRec' && !mic.menuOpen) micStop(); }); })();
     $('micRedo').addEventListener('click', e => { e.stopPropagation(); if (state.phase === 'micRec' || state.phase === 'micEdit') { mic.menuOpen = true; syncEdit(); } });
     $('micMenuRe').addEventListener('click', e => { e.stopPropagation(); regrab(); });
     $('micMenuBack').addEventListener('click', e => { e.stopPropagation(); mic.menuOpen = false; syncEdit(); });
@@ -14177,6 +14215,7 @@ if (btnRec) btnRec.addEventListener('click', enterPatternMode);
         if (!editKey(e)) return;
       } else if (state.phase === 'micRec') {
         if (k === 'Enter') micConfirm();
+        else if (k === ' ') micStop();
         else if (k === 'ArrowUp' || k === 'ArrowDown') { }
         else if (k === 'ArrowUp') setGain(mic.gainDb + 1);
         else if (k === 'ArrowDown') setGain(mic.gainDb - 1);
